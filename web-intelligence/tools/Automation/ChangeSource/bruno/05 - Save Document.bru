@@ -55,3 +55,9 @@ tests {
     expect(s).to.not.match(/WSR\s?00103/i);
   });
 }
+
+script:post-response {
+  console.log(`[HTTP] PUT ${req.getUrl()}`);
+  console.log(`  <<< status: ${res.getStatus()}`);
+  try { console.log(`  <<< response: ${JSON.stringify(res.getBody())}`); } catch(_) {}
+}

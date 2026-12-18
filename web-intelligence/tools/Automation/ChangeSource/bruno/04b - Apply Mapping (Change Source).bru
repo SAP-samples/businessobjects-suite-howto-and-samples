@@ -26,9 +26,18 @@ body:json {
   {{mappingPayload}}
 }
 
+script:pre-request {
+  console.log(`[PRE-REQ] final URL: ${req.getUrl()}`);
+  try { console.log(`[PRE-REQ] >>> payload: ${JSON.stringify(JSON.parse(req.getBody()))}`); } catch(_) {}
+}
+
 docs {
   Applies the change source by POSTing the mapping payload (captured by 04a)
   back to the server.
+
+  If `sourceDsId` is set, it is appended to the URL — it must match the value
+  used in 04a/04a2 so the server can correlate the mapping computation.
+
   VERIFIED live: POST => 200
   Response: { "success": { "message": "... has been successfully updated.", "id": "<docId>" } }
 
@@ -39,4 +48,10 @@ tests {
   test("Change source applied", function () {
     expect(res.getStatus()).to.equal(200);
   });
+}
+
+script:post-response {
+  console.log(`[HTTP] POST ${req.getUrl()}`);
+  console.log(`  <<< status: ${res.getStatus()}`);
+  try { console.log(`  <<< response: ${JSON.stringify(res.getBody())}`); } catch(_) {}
 }

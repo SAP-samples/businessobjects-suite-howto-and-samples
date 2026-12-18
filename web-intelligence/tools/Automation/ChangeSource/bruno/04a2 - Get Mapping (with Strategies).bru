@@ -35,7 +35,16 @@ body:json {
   }
 }
 
+script:pre-request {
+  console.log(`[PRE-REQ] final URL: ${req.getUrl()}`);
+}
+
 script:post-response {
+  // Log full HTTP trace
+  console.log(`[HTTP] GET ${req.getUrl()}`);
+  try { console.log(`  >>> payload: ${JSON.stringify(JSON.parse(req.getBody()))}`); } catch(_) {}
+  console.log(`  <<< status: ${res.getStatus()}`);
+  try { console.log(`  <<< response: ${JSON.stringify(res.getBody())}`); } catch(_) {}
   // Store the strategy-driven mapping so 04b can POST it back to APPLY the change.
   if (res.getStatus() === 200 && res.getBody()) {
     bru.setEnvVar("mappingPayload", JSON.stringify(res.getBody()));

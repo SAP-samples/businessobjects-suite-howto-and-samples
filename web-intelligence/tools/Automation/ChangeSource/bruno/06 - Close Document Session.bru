@@ -40,3 +40,10 @@ tests {
     expect(res.getStatus()).to.equal(200);
   });
 }
+
+script:post-response {
+  console.log(`[HTTP] PUT ${req.getUrl()}`);
+  console.log(`  >>> payload: ${JSON.stringify({"occurrence":{"state":{"$":"Unused"}}})}`);
+  console.log(`  <<< status: ${res.getStatus()}`);
+  try { console.log(`  <<< response: ${JSON.stringify(res.getBody())}`); } catch(_) {}
+}

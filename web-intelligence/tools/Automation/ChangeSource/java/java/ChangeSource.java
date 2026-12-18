@@ -35,6 +35,7 @@ import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
+import java.util.regex.*;
 
 public class ChangeSource {
 
@@ -46,6 +47,7 @@ public class ChangeSource {
 
     static String REST;
     static String token = null;
+    static int apiSeq = 0;
 
     public static void main(String[] args) throws Exception {
         Map<String,String> cli = parseArgs(args);
@@ -60,6 +62,9 @@ public class ChangeSource {
         String auth     = cfg.getOrDefault("auth","secEnterprise");
         String target   = cli.containsKey("targetuniverse") ? cli.get("targetuniverse")
                             : cfg.getOrDefault("targetuniverse","");
+        String source   = cli.containsKey("sourceuniverse") ? cli.get("sourceuniverse")
+                            : cfg.getOrDefault("sourceuniverse","");
+        SourceResolver sources = new SourceResolver();
         String runnerAction = cli.containsKey("test") ? "test"
                             : cfg.getOrDefault("runnerAction","change");
         boolean dryRun = "test".equalsIgnoreCase(runnerAction.trim());
@@ -94,6 +99,7 @@ public class ChangeSource {
         String line = repeat("=",60);
         System.out.println(line);
         System.out.println("BULK CHANGE SOURCE (Java)  |  mode = " + (dryRun?"DRY RUN (test)":"CHANGE") + "  |  target universe = " + target);
+        if (!source.isEmpty()) System.out.println("Source universe filter: " + source);
         System.out.println("Strategy: " + (useCustom?"CUSTOM (declared strategies)":"DEFAULT (regular mapping)"));
         System.out.println("REST root: " + REST);
         System.out.println("Config file: " + envFile);
@@ -160,6 +166,37 @@ public class ChangeSource {
             for (String[] dp : providers) {
                 String dpId = dp[0];
                 String dpName = (dp[1]!=null && !dp[1].isEmpty()) ? dp[1] : dpId;
+                String dpCuid;
+                try {
+                    dpCuid = sources.resolveCuid(docId, dpId);
+                } catch (IOException e) {
+                    if (!source.isEmpty()) {
+                        failed++;
+                        status = "SOURCE_RESOLUTION_FAILED";
+                        System.out.println("    - [SOURCE] query \""+dpName+"\" ("+dpId+"): FAILED :: "+e.getMessage());
+                        continue;
+                    }
+                    dpCuid = "(unavailable)";
+                }
+                System.out.println("    - [SOURCE] query \""+dpName+"\" ("+dpId+"): dataSourceCuid="+dpCuid);
+
+                // Filter by source universe (CUID comparison)
+                if (!source.isEmpty()) {
+                    String filterCuid;
+                    try {
+                        filterCuid = sources.resolveSourceFilterCuid(source);
+                    } catch (IOException e) {
+                        failed++;
+                        status = "SOURCE_RESOLUTION_FAILED";
+                        System.out.println("    - [SOURCE] source filter resolution FAILED :: "+e.getMessage());
+                        continue;
+                    }
+                    if (!dpCuid.equals(filterCuid)) {
+                        skipped++;
+                        System.out.println("    - [SKIP] query \""+dpName+"\" ("+dpId+"): CUID "+dpCuid+" does not match source filter CUID "+filterCuid);
+                        continue;
+                    }
+                }
 
                 String mapPath = "/raylight/v1/documents/"+docId+"/dataproviders/mappings"
                         + "?originDataproviderIds=" + enc(dpId)
@@ -168,11 +205,11 @@ public class ChangeSource {
 
                 String viaReq = useCustom ? "04a2 (GET + strategies)" : "04a (plain GET)";
                 System.out.println("    - [MAP] query \""+dpName+"\" ("+dpId+"): computing mapping via "+viaReq+" ...");
-                Resp mapCompute = api("GET", mapPath, strategiesBody);   // body null in default mode
+                Resp mapCompute = sources.request("GET", mapPath, strategiesBody);   // body null in default mode
                 String mapMode = useCustom ? "custom" : "default";
                 if (!mapCompute.ok && useCustom) {
                     System.out.println("    - [MAP] 04a2 (GET + strategies) failed (status "+mapCompute.status+") - falling back to 04a (plain GET).");
-                    mapCompute = api("GET", mapPath, null);
+                    mapCompute = sources.request("GET", mapPath, null);
                     mapMode = "default(fallback)"; viaReq = "04a (plain GET, fallback)";
                 }
                 if (!mapCompute.ok) {
@@ -186,17 +223,17 @@ public class ChangeSource {
                 System.out.println("    - [MAP:"+mapMode+"] query \""+dpName+"\" ("+dpId+"): "+total+" object mapping(s), "+notOk+" not-Ok");
 
                 if (dryRun) {
-                    System.out.println("    - [DRYRUN] query \""+dpName+"\" ("+dpId+"): would change source -> "+target+" (mapping computed, apply skipped)");
+                    System.out.println("    - [DRYRUN] query \""+dpName+"\" ("+dpId+"): would change source CUID "+dpCuid+" -> target "+target+" (mapping computed, apply skipped)");
                     skipped++;
                     continue;
                 }
 
                 // APPLY (04b): POST the exact computed mapping payload back
                 System.out.println("    - [APPLY] query \""+dpName+"\" ("+dpId+"): applying mapping via 04b (POST mapping) ...");
-                Resp mapPost = api("POST", mapPath, mapCompute.body);
+                Resp mapPost = sources.request("POST", mapPath, mapCompute.body);
                 if (mapPost.ok) {
                     changed++;
-                    System.out.println("    - [CHANGE] query \""+dpName+"\" ("+dpId+"): source -> universe "+target+"  OK via 04b (status "+mapPost.status+")");
+                    System.out.println("    - [CHANGE] query \""+dpName+"\" ("+dpId+"): source CUID "+dpCuid+" -> universe "+target+"  OK via 04b (status "+mapPost.status+")");
                 } else {
                     failed++;
                     System.out.println("    - [CHANGE] query \""+dpName+"\" ("+dpId+"): FAILED via 04b status="+mapPost.status+" :: "+mapPost.body);
@@ -239,10 +276,79 @@ public class ChangeSource {
     }
 
     // ---------------- HTTP ----------------
+    static class SourceResolver {
+        private String csrfToken;
+        private String sourceCuid; // cached CUID for the source filter
+
+        Resp request(String method, String path, String body) {
+            return api(method, path, body, csrfToken);
+        }
+
+        /** Get the dataSourceCuid of a data provider (always present in detail). */
+        String resolveCuid(String docId, String dpId) throws IOException {
+            Resp detail = request("GET", "/raylight/v1/documents/"+enc(docId)+"/dataproviders/"+enc(dpId), null);
+            requireSuccess(detail, "Data provider details");
+            String cuid = extract(detail.body, "dataSourceCuid");
+            if (cuid == null || cuid.isEmpty())
+                throw new IOException("Data provider details contain no dataSourceCuid.");
+            return cuid;
+        }
+
+        /** Resolve the user's source filter (SI_ID or CUID) to a CUID, once. */
+        String resolveSourceFilterCuid(String sourceValue) throws IOException {
+            if (sourceCuid != null) return sourceCuid;
+            if (sourceValue.matches("\\d+")) {
+                // Numeric SI_ID -> look up CUID via CMS query
+                Resp template = api("GET", "/v1/cmsquery", null, "fetch");
+                requireSuccess(template, "CMS query initialization");
+                csrfToken = headerValue(template.headers, "X-CSRF-Token");
+                String query = "SELECT SI_ID, SI_CUID FROM CI_APPOBJECTS WHERE SI_ID="+sourceValue;
+                Resp lookup = request("POST", "/v1/cmsquery?page=1&pagesize=2", "{\"query\":"+jstr(query)+"}");
+                requireSuccess(lookup, "Source SI_ID->CUID lookup");
+                String cuid = extract(lookup.body, "SI_CUID");
+                if (cuid == null || cuid.isEmpty())
+                    throw new IOException("Expected exactly one CMS object for SI_ID "+sourceValue+".");
+                sourceCuid = cuid;
+                System.out.println("  [SOURCE FILTER] resolved SI_ID "+sourceValue+" -> CUID "+sourceCuid);
+            } else {
+                sourceCuid = sourceValue; // already a CUID
+            }
+            return sourceCuid;
+        }
+
+        private void requireSuccess(Resp response, String operation) throws IOException {
+            if (!response.ok)
+                throw new IOException(operation+" failed (HTTP "+response.status+"): "+response.body);
+        }
+    }
+
     static Resp api(String method, String path, String body) {
+        return api(method, path, body, null);
+    }
+
+    static void traceHttp(int seq, String method, String fullUrl, String body, int status, String response) {
+        System.out.println("  [HTTP #" + seq + "] " + method + " " + fullUrl);
+        if (body != null) {
+            String safe = body;
+            if (fullUrl.contains("/logon")) safe = safe.replaceAll("\"password\"\\s*:\\s*\"[^\"]*\"", "\"password\":\"***\"");
+            System.out.println("    >>> payload: " + safe);
+        }
+        System.out.println("    <<< status: " + status);
+        String safeResponse = response;
+        if (fullUrl.contains("/logon") && safeResponse != null) {
+            safeResponse = safeResponse.replaceAll("\"logonToken\"\\s*:\\s*\"[^\"]*\"", "\"logonToken\":\"***\"");
+        }
+        String snippet = (safeResponse != null && safeResponse.length() > 2000)
+                ? safeResponse.substring(0, 2000) + " ...[truncated]" : safeResponse;
+        System.out.println("    <<< response: " + snippet);
+    }
+
+    static Resp api(String method, String path, String body, String csrfToken) {
+        int seq = ++apiSeq;
+        String fullUrl = REST + path;
         HttpURLConnection c = null;
         try {
-            URL url = new URL(REST + path);
+            URL url = new URL(fullUrl);
             c = (HttpURLConnection) url.openConnection();
             c.setRequestMethod(method);
             c.setConnectTimeout(60000);
@@ -250,6 +356,7 @@ public class ChangeSource {
             c.setRequestProperty("Accept", "application/json");
             c.setRequestProperty("Content-Type", "application/json");
             if (token != null) c.setRequestProperty("X-SAP-LogonToken", token);
+            if (csrfToken != null) c.setRequestProperty("X-CSRF-Token", csrfToken);
             if (body != null) {
                 c.setDoOutput(true);
                 byte[] b = body.getBytes(StandardCharsets.UTF_8);
@@ -257,9 +364,13 @@ public class ChangeSource {
             }
             int status = c.getResponseCode();
             String resp = readStream((status>=200 && status<400) ? c.getInputStream() : c.getErrorStream());
-            return new Resp(status>=200 && status<300, status, resp, c.getHeaderFields());
+            Resp result = new Resp(status>=200 && status<300, status, resp, c.getHeaderFields());
+            traceHttp(seq, method, fullUrl, body, result.status, result.body);
+            return result;
         } catch (Exception e) {
-            return new Resp(false, 0, (e.getMessage()==null? e.toString() : e.getMessage()), null);
+            Resp result = new Resp(false, 0, (e.getMessage()==null? e.toString() : e.getMessage()), null);
+            traceHttp(seq, method, fullUrl, body, result.status, result.body);
+            return result;
         } finally {
             if (c != null) c.disconnect();
         }
