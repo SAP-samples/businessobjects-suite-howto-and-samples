@@ -21,7 +21,15 @@ vars:pre-request {
   targetDsId: 5406
 }
 
+script:pre-request {
+  console.log(`[PRE-REQ] final URL: ${req.getUrl()}`);
+}
+
 script:post-response {
+  // Log full HTTP trace
+  console.log(`[HTTP] GET ${req.getUrl()}`);
+  console.log(`  <<< status: ${res.getStatus()}`);
+  try { console.log(`  <<< response: ${JSON.stringify(res.getBody())}`); } catch(_) {}
   // Save the full mapping payload so the POST (04b) can send it back verbatim
   if (res.getStatus() === 200 && res.getBody()) {
     bru.setEnvVar("mappingPayload", JSON.stringify(res.getBody()));
@@ -32,6 +40,12 @@ script:post-response {
 docs {
   Retrieves the object mapping between the current source and the target
   data source (universe) for a given data provider.
+
+  Optional: set `sourceDsId` to the SI_ID of the SOURCE universe to pin the
+  mapping to a specific source (useful when a document has data providers
+  pointing to different universes). Leave it blank to let the server infer
+  the source from the data provider's current datasource.
+
   VERIFIED live: GET => 200, shape:
   { "mappings": { "content": { "mapping": [
       {"@status":"Ok","source":{"id":"OBJ_146"},"target":{"id":"OBJ_146"}}, ...

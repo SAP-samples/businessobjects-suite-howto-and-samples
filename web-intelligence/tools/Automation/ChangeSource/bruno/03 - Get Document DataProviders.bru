@@ -21,9 +21,12 @@ vars:pre-request {
 
 docs {
   Lists the data providers (queries) of a Webi document.
-  VERIFIED live response shape:
+  NOTE: dataSourceId is NOT always returned in the list response (depends on
+  server version). Use GET .../dataproviders/{dpId} to get the full detail
+  including dataSourceCuid (always present).
+  Live response shape (verified Oct 2026):
   { "dataproviders": { "dataprovider": [
-      {"id":"DP0","name":"Query 1","dataSourceId":"5406","dataSourceType":"unx", ...}
+      {"id":"DP0","name":"Query 1","dataSourceType":"unv","dataSourceLocation":"boe", ...}
   ] } }
 }
 
@@ -31,4 +34,11 @@ tests {
   test("Data providers retrieved", function () {
     expect(res.getStatus()).to.equal(200);
   });
+}
+
+script:post-response {
+  const _url = `${bru.getEnvVar("baseUrl")}/biprws/raylight/v1/documents/${bru.getEnvVar("docId") || req.getUrl().match(/documents\/(\d+)/)?.[1] || "?"}/dataproviders`;
+  console.log(`[HTTP] GET ${_url}`);
+  console.log(`  <<< status: ${res.getStatus()}`);
+  try { console.log(`  <<< response: ${JSON.stringify(res.getBody())}`); } catch(_) {}
 }

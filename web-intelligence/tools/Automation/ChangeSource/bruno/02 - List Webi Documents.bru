@@ -25,3 +25,10 @@ tests {
     expect(res.getStatus()).to.equal(200);
   });
 }
+
+script:post-response {
+  const _url = `${bru.getEnvVar("baseUrl")}/biprws/raylight/v1/documents`;
+  console.log(`[HTTP] GET ${_url}`);
+  console.log(`  <<< status: ${res.getStatus()}`);
+  try { console.log(`  <<< response: ${JSON.stringify(res.getBody())}`); } catch(_) {}
+}

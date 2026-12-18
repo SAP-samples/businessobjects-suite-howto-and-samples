@@ -6,23 +6,26 @@ This repository contains practical how-to guides and code samples for the **SAP 
 
 | Folder | Description |
 |--------|-------------|
-| `web-intelligence/` | Samples and automation scripts for SAP Web Intelligence (WebI) |
-| `web-intelligence/tools/` | WebI tooling and automation samples |
 | `web-intelligence/tools/Automation/ChangeSource/` | Automate data source changes across WebI documents (Bruno, PowerShell, Java) |
-| `bi-platform/` | Samples for the SAP BI Platform (CMS, scheduling, lifecycle management) |
 
-# SAP BusinessObjects BI Suite — How-To and Samples
-
-Each sample folder contains its own README with specific requirements. In general:
-- Access to a running SAP BusinessObjects BI Platform
-- Credentials with sufficient rights on the CMS
-- See individual folder READMEs for tool-specific prerequisites (Bruno, PowerShell, Java JDK, etc.)
-- 
 [![REUSE status](https://api.reuse.software/badge/github.com/SAP-samples/businessobjects-suite-howto-and-samples)](https://api.reuse.software/info/github.com/SAP-samples/businessobjects-suite-howto-and-samples)
 
-## Download and Installation
+## Requirements
 
-See the README in each respective folder.
+- SAP BusinessObjects BI Platform installed and running
+- Credentials with sufficient rights on the CMS
+- See the README in each sample folder for tool-specific prerequisites (Bruno, PowerShell, Java JDK, etc.)
+
+## Installation & Configuration
+
+Clone or download the repository, then follow the instructions in each sample's README.
+
+```bash
+git clone https://github.com/SAP-samples/businessobjects-suite-howto-and-samples.git
+cd businessobjects-suite-howto-and-samples
+```
+
+Each sub-folder is self-contained — navigate to the sample you want and follow its own README.
 
 ## Known Issues
 

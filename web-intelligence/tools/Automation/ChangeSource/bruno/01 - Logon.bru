@@ -26,7 +26,16 @@ body:json {
 
 script:post-response {
   // Capture the logon token returned by the BI RESTful SDK
-  if (res.getStatus() === 200) {
+  const _status = res.getStatus();
+  console.log(`[HTTP] POST ${bru.getEnvVar("baseUrl")}/biprws/logon/long`);
+  console.log(`  >>> payload: {"userName":"${bru.getEnvVar("user")}","password":"***","auth":"${bru.getEnvVar("auth")}","cms":"${bru.getEnvVar("cms")}"}`);
+  console.log(`  <<< status: ${_status}`);
+  try {
+    let _resp = JSON.stringify(res.getBody());
+    _resp = _resp.replace(/"logonToken"\s*:\s*"[^"]*"/g, '"logonToken":"***"');
+    console.log(`  <<< response: ${_resp}`);
+  } catch(_) {}
+  if (_status === 200) {
     const token = res.getHeader("X-SAP-LogonToken") || (res.getBody() && res.getBody().logonToken);
     if (token) {
       const clean = token.toString().replace(/^"|"$/g, "");

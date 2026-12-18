@@ -77,6 +77,7 @@ script:post-response {
   // ---------------- CONFIG ----------------
   const REST   = bru.getEnvVar("baseUrl") + "/biprws";
   const target = String(bru.getEnvVar("targetuniverse") || "").trim();
+  const sourceFilter = String(bru.getEnvVar("sourceuniverse") || "").trim();
   const action = String(bru.getEnvVar("runnerAction") || "change").trim().toLowerCase();
   const dryRun = action === "test";
 
@@ -159,14 +160,39 @@ script:post-response {
     });
   }
 
-  async function api(method, path, body) {
+  // ------------- HTTP trace logging ---------------
+  // Every call made by this script is logged so the user can see exactly
+  // what was sent and what came back — no hidden magic.
+  let _apiSeq = 0;                 // monotonic counter for easy grep-ability
+  function logHttp(seq, tag, method, fullUrl, body, status, responseData) {
+    const ts = new Date().toISOString();
+    console.log(`  [HTTP #${seq}] ${tag}`);
+    console.log(`    ${method} ${fullUrl}`);
+    if (body !== undefined) {
+      try { console.log(`    >>> payload: ${JSON.stringify(body)}`); }
+      catch (_) { console.log(`    >>> payload: (unserializable)`); }
+    }
+    console.log(`    <<< status: ${status}`);
+    try {
+      let respStr = JSON.stringify(responseData);
+      if (fullUrl.includes('/logon')) respStr = respStr.replace(/"logonToken"\s*:\s*"[^"]*"/g, '"logonToken":"***"');
+      console.log(`    <<< response: ${respStr}`);
+    }
+    catch (_) { console.log(`    <<< response: (unserializable)`); }
+  }
+
+  async function api(method, path, body, tag) {
+    const fullUrl = REST + path;
+    const seq = ++_apiSeq;
     const options = {
       method: method,
-      url: REST + path,
+      url: fullUrl,
       headers: baseHeaders
     };
     if (body !== undefined) options.data = body;
-    return await sendRequest(options);
+    const result = await sendRequest(options);
+    logHttp(seq, tag || "", method, fullUrl, body, result.status, result.data);
+    return result;
   }
 
   function asArray(x) {
@@ -181,16 +207,59 @@ script:post-response {
     return asArray(dps && dps.dataprovider ? dps.dataprovider : dps);
   }
 
+  // Resolve a DP's dataSourceCuid by fetching its detail endpoint.
+  async function getDataProviderCuid(docId, dpId) {
+    const detail = await api("GET", `/raylight/v1/documents/${docId}/dataproviders/${encodeURIComponent(dpId)}`, undefined, `DETAIL ${dpId}`);
+    if (!detail.ok) throw new Error(`DP detail failed (HTTP ${detail.status}): ${JSON.stringify(detail.data)}`);
+    const dp = detail.data && detail.data.dataprovider ? detail.data.dataprovider : detail.data;
+    const cuid = dp && dp.dataSourceCuid;
+    if (!cuid) throw new Error("Data provider details contain no dataSourceCuid.");
+    return String(cuid);
+  }
+
+  // Resolve the user's sourceuniverse (SI_ID or CUID) to a CUID, once.
+  let _sourceFilterCuid = null;
+  async function resolveSourceFilterCuid(sourceValue) {
+    if (_sourceFilterCuid) return _sourceFilterCuid;
+    if (/^\d+$/.test(sourceValue)) {
+      // Numeric SI_ID -> CMS query to get the CUID
+      const tpl = await api("GET", `/v1/cmsquery`, undefined, `CSRF for source filter`);
+      const query = `SELECT SI_ID, SI_CUID FROM CI_APPOBJECTS WHERE SI_ID=${sourceValue}`;
+      const lookup = await api("POST", `/v1/cmsquery?page=1&pagesize=2`, { query }, `Resolve source SI_ID ${sourceValue}`);
+      if (!lookup.ok) throw new Error(`Source SI_ID->CUID lookup failed (HTTP ${lookup.status})`);
+      const entries = asArray(lookup.data && lookup.data.entries);
+      if (entries.length !== 1 || !entries[0].SI_CUID) throw new Error(`Expected exactly one CMS object for SI_ID ${sourceValue}.`);
+      _sourceFilterCuid = String(entries[0].SI_CUID);
+      console.log(`  [SOURCE FILTER] resolved SI_ID ${sourceValue} -> CUID ${_sourceFilterCuid}`);
+    } else {
+      _sourceFilterCuid = sourceValue;
+    }
+    return _sourceFilterCuid;
+  }
+
   // ---------------- MAIN ----------------
   async function run() {
     const line = "=".repeat(60);
     console.log(line);
     console.log(`BULK CHANGE SOURCE  |  mode = ${dryRun ? "DRY RUN (test)" : "CHANGE"}  |  target universe = ${target}`);
+    if (sourceFilter) console.log(`Source universe filter: ${sourceFilter}`);
     console.log(`Strategy: ${useCustom ? "CUSTOM (declared strategies)" : "DEFAULT (regular mapping)"}`);
     console.log(`REST root: ${REST}`);
     console.log(`Doc source: ${idSource}  (${docIds.length} id${docIds.length === 1 ? "" : "s"})`);
     console.log(`Documents to process: ${docIds.join(", ")}`);
     console.log(line);
+
+    // Log the logon request/response (this is the .bru file's own POST)
+    console.log(`  [HTTP #0] LOGON`);
+    console.log(`    POST ${REST}/logon/long`);
+    console.log(`    >>> payload: {"userName":"${bru.getEnvVar("user")}","password":"***","auth":"${bru.getEnvVar("auth")}","cms":"${bru.getEnvVar("cms")}"}`);
+    console.log(`    <<< status: ${res.getStatus()}`);
+    try {
+      let logonResp = JSON.stringify(res.getBody());
+      logonResp = logonResp.replace(/"logonToken"\s*:\s*"[^"]*"/g, '"logonToken":"***"');
+      console.log(`    <<< response: ${logonResp}`);
+    }
+    catch (_) { console.log(`    <<< response: (unserializable)`); }
 
     if (!docIds.length) { console.log("ABORT: `docIds` is empty in my-env.bru — add ids like  docIds: 5418,5403"); return; }
 
@@ -214,7 +283,7 @@ script:post-response {
 
       try {
         // 1) Open the document
-        const open = await api("GET", `/raylight/v1/documents/${docId}`);
+        const open = await api("GET", `/raylight/v1/documents/${docId}`, undefined, `OPEN doc ${docId}`);
         if (!open.ok) {
           if (open.status === 404) {
             // Wrong / non-existent document id
@@ -237,7 +306,7 @@ script:post-response {
         console.log(`  [OPEN] ok — "${docName}"`);
 
         // 2) List ALL data providers (queries)
-        const dpResp = await api("GET", `/raylight/v1/documents/${docId}/dataproviders`);
+        const dpResp = await api("GET", `/raylight/v1/documents/${docId}/dataproviders`, undefined, `LIST dataproviders doc ${docId}`);
         if (!dpResp.ok) {
           console.log(`  [DATAPROVIDERS] FAILED status=${dpResp.status} :: ${JSON.stringify(dpResp.data)}`);
           docResult.status = "DP_LIST_FAILED";
@@ -257,8 +326,38 @@ script:post-response {
         for (const dp of providers) {
           const dpId   = dp.id;
           const dpName = dp.name || dpId;
-          const curSrc = dp.dataSourceId || (dp.dataSource && dp.dataSource.id) || "?";
-          const curType = dp.dataSourceType || "";
+
+          // Resolve this DP's dataSourceCuid from the detail endpoint
+          let dpCuid;
+          try {
+            dpCuid = await getDataProviderCuid(docId, dpId);
+          } catch (e) {
+            if (sourceFilter) {
+              docResult.failed++;
+              console.log(`    - [SOURCE] query "${dpName}" (${dpId}): FAILED :: ${e && e.message ? e.message : e}`);
+              continue;
+            }
+            dpCuid = "(unavailable)";
+          }
+          console.log(`    - [SOURCE] query "${dpName}" (${dpId}): dataSourceCuid=${dpCuid}`);
+
+          // Filter by source universe (CUID comparison)
+          if (sourceFilter) {
+            let filterCuid;
+            try {
+              filterCuid = await resolveSourceFilterCuid(sourceFilter);
+            } catch (e) {
+              docResult.failed++;
+              docResult.status = "SOURCE_RESOLUTION_FAILED";
+              console.log(`    - [SOURCE] source filter resolution FAILED :: ${e && e.message ? e.message : e}`);
+              continue;
+            }
+            if (dpCuid !== filterCuid) {
+              docResult.skipped++;
+              console.log(`    - [SKIP] query "${dpName}" (${dpId}): CUID ${dpCuid} does not match source filter CUID ${filterCuid}`);
+              continue;
+            }
+          }
 
           const mapPath =
             `/raylight/v1/documents/${docId}/dataproviders/mappings` +
@@ -277,11 +376,11 @@ script:post-response {
           let mapMode = useCustom ? "custom" : "default";
           let viaReq  = useCustom ? "04a2 (GET + strategies)" : "04a (plain GET)";
           console.log(`    - [MAP] query "${dpName}" (${dpId}): computing mapping via ${viaReq} …`);
-          let mapCompute = await api("GET", mapPath, STRATEGIES); // STRATEGIES is undefined in default mode
+          let mapCompute = await api("GET", mapPath, STRATEGIES, `COMPUTE mapping ${dpId} (${mapMode})`); // STRATEGIES is undefined in default mode
           if (!mapCompute.ok && useCustom) {
             // Fallback: a build might reject a body on GET — retry plain GET.
             console.log(`    - [MAP] 04a2 (GET + strategies) failed (status ${mapCompute.status}) — falling back to 04a (plain GET).`);
-            mapCompute = await api("GET", mapPath);
+            mapCompute = await api("GET", mapPath, undefined, `COMPUTE mapping ${dpId} (fallback plain GET)`);
             mapMode = "default(fallback)";
             viaReq  = "04a (plain GET, fallback)";
           }
@@ -300,7 +399,7 @@ script:post-response {
           console.log(`    - [MAP:${mapMode}] query "${dpName}" (${dpId}): ${mappingArr.length} object mapping(s), ${notOk.length} not-Ok`);
 
           if (dryRun) {
-            console.log(`    - [DRYRUN] query "${dpName}" (${dpId}, ${curType}): would change source ${curSrc} -> ${target} (mapping computed, apply skipped)`);
+            console.log(`    - [DRYRUN] query "${dpName}" (${dpId}): would change source CUID ${dpCuid} -> target ${target} (mapping computed, apply skipped)`);
             docResult.skipped++;
             continue;
           }
@@ -308,10 +407,10 @@ script:post-response {
           // b) APPLY: POST the computed mapping payload back to change the source
           //    (equivalent of request "04b - Apply Mapping (Change Source)").
           console.log(`    - [APPLY] query "${dpName}" (${dpId}): applying mapping via 04b (POST mapping) …`);
-          const mapPost = await api("POST", mapPath, mapCompute.data);
+          const mapPost = await api("POST", mapPath, mapCompute.data, `APPLY mapping ${dpId}`);
           if (mapPost.ok) {
             docResult.changed++;
-            console.log(`    - [CHANGE] query "${dpName}" (${dpId}): source ${curSrc} -> universe ${target}  OK via 04b (status ${mapPost.status})`);
+            console.log(`    - [CHANGE] query "${dpName}" (${dpId}): source CUID ${dpCuid} -> universe ${target}  OK via 04b (status ${mapPost.status})`);
           } else {
             docResult.failed++;
             console.log(`    - [CHANGE] query "${dpName}" (${dpId}): FAILED via 04b status=${mapPost.status} :: ${JSON.stringify(mapPost.data)}`);
@@ -329,7 +428,7 @@ script:post-response {
         if (dryRun) {
           console.log(`  [SAVE] n/a — dry run`);
         } else if (docResult.changed > 0) {
-          const save = await api("PUT", `/raylight/v1/documents/${docId}`);
+          const save = await api("PUT", `/raylight/v1/documents/${docId}`, undefined, `SAVE doc ${docId}`);
           if (save.ok) {
             console.log(`  [SAVE] saved in place — PUT documents/${docId} (status ${save.status})`);
           } else {
@@ -360,7 +459,7 @@ script:post-response {
     console.log(line);
 
     // 6) Logoff
-    const off = await api("POST", `/logoff`);
+    const off = await api("POST", `/logoff`, undefined, "LOGOFF");
     console.log(`[LOGOFF] status ${off.status}`);
     bru.setEnvVar("logonToken", "");
     console.log("Done.");
@@ -371,7 +470,8 @@ script:post-response {
       const close = await api(
         "PUT",
         `/raylight/v1/documents/${docId}/occurrences/0`,
-        { occurrence: { state: { "$": "Unused" } } }
+        { occurrence: { state: { "$": "Unused" } } },
+        `CLOSE doc ${docId}`
       );
       console.log(`  [CLOSE] occurrences/0 -> Unused (status ${close.status})`);
     } catch (e) {

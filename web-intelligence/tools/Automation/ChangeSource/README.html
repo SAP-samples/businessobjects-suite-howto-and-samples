@@ -24,6 +24,8 @@
     section { margin: 32px 0; }
     h2 { margin: 0 0 14px; color: #12344a; font-size: 1.55rem; border-bottom: 2px solid var(--line); padding-bottom: 6px; }
     h3 { margin: 20px 0 8px; color: var(--blue); font-size: 1.1rem; }
+    h4 { margin: 18px 0 6px; color: #0f766e; font-size: .95rem; font-family: "Segoe UI",Tahoma,sans-serif; text-transform: uppercase; letter-spacing: .06em; border-bottom: 1px dashed var(--line); padding-bottom: 4px; }
+    .api-step { display: inline-block; background: #18232f; color: #7dd3fc; font: 700 .78rem Consolas,"Courier New",monospace; border-radius: 4px; padding: 2px 8px; margin-bottom: 6px; letter-spacing: .04em; }
     p { margin: 8px 0 14px; }
     .step { position: relative; padding: 20px 20px 20px 72px; background: rgba(255,255,255,.90); border: 1px solid var(--line); border-radius: 8px; margin: 14px 0; box-shadow: 0 4px 14px rgba(24,35,47,.05); }
     .step-number { position: absolute; left: 18px; top: 18px; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; color: white; background: var(--blue); font: 700 17px "Segoe UI",Tahoma,sans-serif; }
@@ -59,6 +61,12 @@
     <p class="lede">Bulk-change the data source of Web Intelligence documents using PowerShell and the BI REST API. No extra software needed on Windows.</p>
   </header>
 
+  <div class="callout" style="margin:16px 0 0 0;border-left-color:#6366f1;background:#eef2ff">
+    💡 <strong>Starting point, not a complete solution.</strong>
+    These scripts cover the core Change Source workflow but are not an exhaustive implementation of the underlying BI REST APIs.
+    They are intended as a practical base to extend — add error handling, bulk scheduling, logging, or additional API calls to match your environment’s specific needs.
+  </div>
+
   <main>
 
     <section>
@@ -78,26 +86,70 @@
           <tr><td>SAP BusinessObjects server URL</td><td><code>http://myserver:8080</code>&nbsp;&mdash; Tomcat root, <strong>no <code>/biprws</code></strong></td></tr>
           <tr><td>CMS address</td><td><code>myserver:6400</code></td></tr>
           <tr><td>BI user credentials</td><td>Must be able to open the documents and use the target universe</td></tr>
-          <tr><td>Target data source <strong>SI_ID</strong></td><td>e.g. <code>5406</code> &mdash; see below</td></tr>
+          <tr><td>Target data source <strong>SI_ID</strong></td><td>e.g. <code>5406</code> &mdash; must be numeric (see below)</td></tr>
           <tr><td>WebI document <strong>SI_IDs</strong></td><td>e.g. <code>5418,5403,62362</code> &mdash; see below</td></tr>
+          <tr><td><em>(Optional)</em> Source data source <strong>SI_ID or CUID</strong></td><td>To filter which data providers are remapped (see below)</td></tr>
           <tr><td>Windows PowerShell 5.1</td><td>Built-in on Windows&nbsp;10/11 &mdash; no extra install needed</td></tr>
         </tbody>
       </table>
 
-      <h3>How to find SI_IDs</h3>
-      <p>
-        <strong>Target data source</strong> &mdash; In the <strong>CMC</strong>, go to <em>Universes</em>, right-click the universe &rarr; <em>Properties &rarr; General</em>.
-        The SI_ID is shown there (e.g.&nbsp;<code>5406</code>).<br>
-        Or query the REST API:
-      </p>
-      <pre><code>GET http://myserver:8080/biprws/infostore?query=SELECT SI_ID,SI_NAME FROM CI_INFOOBJECTS WHERE SI_NAME='My Universe'</code></pre>
+      <h3>How to find SI_IDs and CUIDs</h3>
+      <p>You can retrieve SI_IDs and CUIDs using any of the following methods.</p>
 
-      <p>
-        <strong>WebI documents</strong> &mdash; In the CMC or BI Launchpad, open the document &rarr; <em>Properties &rarr; General &rarr; SI_ID</em>.<br>
-        Or list all documents:
-      </p>
-      <pre><code>GET http://myserver:8080/raylight/v1/documents</code></pre>
-      <p class="small">Returns a JSON list with <code>id</code> (= SI_ID), <code>name</code>, and <code>folderId</code> for each document.</p>
+      <h4>Option 1 — Query Builder <em>(recommended, no REST API knowledge needed)</em></h4>
+      <p>The Query Builder is a built-in CMC tool accessible directly in your browser:</p>
+      <pre><code>http://myserver:8080/AdminTools/</code></pre>
+      <p>Replace <code>myserver:8080</code> with your Tomcat host and port. Log in with a CMS admin account.</p>
+
+      <p><strong>Universe SI_ID and CUID:</strong></p>
+      <pre><code>SELECT SI_ID, SI_CUID, SI_NAME, SI_KIND FROM CI_APPOBJECTS
+WHERE SI_KIND IN ('DSL.MetaDataFile', 'Universe')
+AND SI_NAME LIKE '%eFashion%'</code></pre>
+      <p>Replace <code>eFashion</code> with part of the universe name. The result shows both SI_ID (numeric) and SI_CUID for each match. Use <code>SI_ID</code> for <code>targetuniverse</code> and either <code>SI_ID</code> or <code>SI_CUID</code> for <code>sourceuniverse</code>.</p>
+
+      <p><strong>WebI document SI_IDs:</strong></p>
+      <pre><code>SELECT SI_ID, SI_PATH FROM CI_INFOOBJECTS
+WHERE SI_KIND = 'Webi'
+AND SI_NAME = 'ZZ_Sales'</code></pre>
+      <p>Replace <code>ZZ_Sales</code> with the exact document name. <code>SI_PATH</code> helps confirm you have the right document when multiple reports share the same name.</p>
+      <div class="callout"><strong>Tip:</strong> omit the <code>AND SI_NAME = …</code> clause to list <em>all</em> universes or all WebI documents.</div>
+
+      <h4>Option 2 — CMC (Central Management Console)</h4>
+      <p><strong>Universe SI_ID and CUID:</strong> go to <strong>Universes</strong>, right-click the universe &rarr; <strong>Properties &rarr; General</strong>. The SI_ID and CUID are listed there.</p>
+      <p><strong>WebI document SI_ID:</strong> go to <strong>Web Intelligence Documents</strong>, right-click the document &rarr; <strong>Properties &rarr; General</strong>. The SI_ID is listed there.</p>
+
+      <h4>Option 3 — BI Launchpad</h4>
+      <p>Open the document &rarr; <strong>Properties &rarr; General &rarr; SI_ID</strong>.</p>
+
+      <h4>Option 4 — BI REST API (<code>biprws</code>)</h4>
+      <p>The REST API requires a logon token first.</p>
+
+      <p><span class="api-step">STEP 1 — AUTHENTICATE</span></p>
+      <pre><code>POST http://myserver:8080/biprws/logon/long
+Content-Type: application/json
+Accept: application/json
+
+{
+  "userName": "alice",
+  "password": "mysecretpassword",
+  "auth": "secEnterprise"
+}</code></pre>
+      <p>The response contains a <code>logonToken</code> value. Pass it as the <code>X-SAP-LogonToken</code> header in all subsequent calls.</p>
+
+      <p><span class="api-step">STEP 2 — UNIVERSE SI_ID</span></p>
+      <pre><code>GET http://myserver:8080/biprws/infostore?query=SELECT%20SI_ID,SI_NAME%20FROM%20CI_APPOBJECTS%20WHERE%20SI_KIND='DSL.MetaDataFile'%20AND%20SI_NAME='eFashion.unx'
+X-SAP-LogonToken: &lt;logonToken&gt;
+Accept: application/json</code></pre>
+
+      <p><span class="api-step">STEP 2 — WEBI DOCUMENT SI_IDs</span></p>
+      <pre><code>GET http://myserver:8080/biprws/raylight/v1/documents
+X-SAP-LogonToken: &lt;logonToken&gt;
+Accept: application/json</code></pre>
+      <p>Returns a JSON list with <code>id</code> (= SI_ID), <code>name</code>, and <code>folderId</code> for each document.</p>
+
+      <p><span class="api-step">STEP 3 — LOG OFF</span></p>
+      <pre><code>POST http://myserver:8080/biprws/logoff
+X-SAP-LogonToken: &lt;logonToken&gt;</code></pre>
     </section>
 
     <section>
@@ -113,7 +165,8 @@ cd businessobjects-suite-howto-and-samples\web-intelligence\tools\Automation\Cha
       <div class="step">
         <span class="step-number">2</span>
         <h3>Create your local config</h3>
-        <pre><code>Copy-Item .\bruno\environments\my-env.bru.template .\Powershell\environments\my-env.bru</code></pre>
+        <pre><code>New-Item -ItemType Directory -Force -Path .\Powershell\environments | Out-Null
+Copy-Item .\bruno\environments\my-env.bru.template .\Powershell\environments\my-env.bru</code></pre>
         <p>Open <code>Powershell\environments\my-env.bru</code> in any text editor and fill in your values:</p>
         <pre><code>vars {
   baseUrl: http://myserver:8080     # Tomcat root &mdash; do NOT include /biprws
@@ -121,7 +174,8 @@ cd businessobjects-suite-howto-and-samples\web-intelligence\tools\Automation\Cha
   user: alice
   password: mysecretpassword
   auth: secEnterprise               # secEnterprise | secLDAP | secWinAD | secSAPR3
-  targetuniverse: 5406              # SI_ID of the target data source
+  targetuniverse: 5406              # SI_ID of the target data source (must be numeric)
+  sourceuniverse:                   # optional filter &mdash; SI_ID (e.g. 1234) or CUID (e.g. AZPxBfKNAldNiU6evXxJB7E); leave blank to remap ALL data providers
   runnerAction: test                # keep "test" until you have reviewed the dry run
   strategyMode: default
   docIds: 5418,5403,62362           # comma-separated WebI document SI_IDs
@@ -138,12 +192,41 @@ cd businessobjects-suite-howto-and-samples\web-intelligence\tools\Automation\Cha
         <h3>Dry run &mdash; verify the mapping</h3>
         <pre><code>cd .\Powershell
 .\Run-ChangeSource-PowerShell.bat -Test</code></pre>
-        <p>The <code>.bat</code> automatically resolves the path to <code>bruno\environments\my-env.bru</code> relative to its own location &mdash; you don&rsquo;t need to <code>cd</code> back to the repo root.</p>
+        <p>The <code>.bat</code> automatically resolves the path to <code>environments\my-env.bru</code> relative to its own folder &mdash; you don&rsquo;t need to <code>cd</code> back to the repo root.</p>
         <p>The script logs in, opens each document, computes the source-to-target mapping, prints the result, and logs off. <strong>No document is saved or changed.</strong> Documents with multiple queries (data providers) are fully supported &mdash; each query is processed individually.</p>
+        <p>For each data provider you will see three phases:</p>
+        <pre><code>    DP "Sales" (DP0)
+    |
+      1. Identify this DP uses AZPxBfKNAldNiU6evXxJB7E -&gt; MATCH (will be changed)
+      2. Mapping  computing (default) ...
+         Mapping  42 object(s): 40 Ok, 2 not-Ok
+            [Ok]
+            Ok  OBJ_100 ('Country') -&gt; OBJ_100 ('Country')
+            Ok  OBJ_101 ('&#xAD6D;&#xAC00;&#xBA85;')  -&gt; OBJ_101 ('&#xAD6D;&#xAC00;&#xBA85;')
+            ...
+            [Not-Ok]
+            Unmatched  OBJ_146 ('Revenue') -x (no match)  (No matching object found in target)
+            Unmatched  OBJ_201 ('&#xB9E4;&#xCD9C;&#xC561;')  -x (no match)
+      3. Change   DRY RUN: AZPxBfKNAldNiU6evXxJB7E -&gt; 19912 (not applied)</code></pre>
+        <ul>
+          <li><strong>Phase 1 &mdash; Identify</strong>: resolves the DP&rsquo;s current universe CUID and compares it against the source filter (if set). The <code>-&gt;</code> arrow shows the verdict: <code>MATCH (will be changed)</code> or <code>SKIP</code> with the mismatching CUIDs.</li>
+          <li><strong>Phase 2 &mdash; Mapping</strong>: computes the object mapping between source and target universes. Each line shows <code>source -&gt; target</code> for matched objects, or <code>source -x (no match)</code> for unmatched ones.</li>
+          <li><strong>Phase 3 &mdash; Change</strong>: in dry-run mode, shows what <em>would</em> happen. In change mode, applies the mapping and reports <code>OK</code> or <code>FAILED</code> with the server error.</li>
+        </ul>
+        <p>By default the script also prints the full HTTP request/response trace for each REST call (useful for debugging). To suppress it and show only the workflow steps, add <code>-NoHttpTrace</code>:</p>
+        <pre><code>.\Run-ChangeSource-PowerShell.bat -Test -NoHttpTrace</code></pre>
+        <p>To suppress the <code>[Ok]</code> mapping detail block and show only failures, add <code>-NoVerbose</code>:</p>
+        <pre><code>.\Run-ChangeSource-PowerShell.bat -Test -NoVerbose</code></pre>
+        <p>Both can be combined for the cleanest output:</p>
+        <pre><code>.\Run-ChangeSource-PowerShell.bat -Test -NoHttpTrace -NoVerbose</code></pre>
         <p>Override <code>docIds</code> for a single run without editing the config:</p>
         <pre><code>.\Run-ChangeSource-PowerShell.bat -DocIds &quot;5418,5403&quot; -Test</code></pre>
+        <p>Pin a specific source universe on the command line (see <em>Filtering by source universe</em> below):</p>
+        <pre><code>.\Run-ChangeSource-PowerShell.bat -SourceUniverse 1234 -TargetUniverse 5406 -Test</code></pre>
         <div class="callout success">
-          <strong>What to look for:</strong> for each query you should see <code>[MAP:...] X object mapping(s), 0 not-Ok</code>. Any <code>not-Ok</code> count above zero means some report objects could not be matched to the target &mdash; check the target SI_ID and consider using <code>strategyMode: custom</code>.
+          <strong>What to look for:</strong> for each data provider you should see <code>Mapping  N object(s): X Ok, Y not-Ok</code>.
+          Any <code>not-Ok</code> count above zero means some report objects could not be matched to the target &mdash;
+          check the target SI_ID and consider using <code>strategyMode: custom</code>.
         </div>
       </div>
 
@@ -152,9 +235,33 @@ cd businessobjects-suite-howto-and-samples\web-intelligence\tools\Automation\Cha
         <h3>Apply the change</h3>
         <p>Once the dry-run output looks correct, run in change mode:</p>
         <pre><code>.\Run-ChangeSource-PowerShell.bat</code></pre>
-        <p>The script applies the mapping and saves each document. Lines tagged <code>[CHANGE]</code> confirm each data provider was updated.</p>
+        <p>The script applies the mapping and saves each document. Lines tagged <code>Change   OK</code> confirm each data provider was updated.</p>
         <div class="callout warning"><strong>Save is automatic and immediate.</strong> As soon as a data provider is successfully changed, the document is saved with no further confirmation. If no data provider was changed (e.g. all mappings failed), the document is not saved. Keep a backup according to your team&rsquo;s operational practice before running this step.</div>
       </div>
+    </section>
+
+    <section>
+      <h2>Filtering by source universe</h2>
+      <p>By default the script remaps <strong>all</strong> data providers in each document to the target universe. This is sufficient when every data provider should be changed.</p>
+      <p>When a document has data providers pointing to <strong>different universes</strong> and you only want to remap the ones linked to a specific source, set <code>sourceuniverse</code> to the SI_ID or CUID of that source universe:</p>
+      <pre><code>sourceuniverse: 1234                      # only remap DPs currently using universe 1234
+sourceuniverse: AZPxBfKNAldNiU6evXxJB7E   # same, using the CUID instead
+targetuniverse: 5406                      # &hellip; and change them to universe 5406</code></pre>
+      <p>Or pass it on the command line without touching the config:</p>
+      <pre><code>.\Run-ChangeSource-PowerShell.bat -SourceUniverse 1234 -TargetUniverse 5406</code></pre>
+      <p>Leave <code>sourceuniverse</code> blank (the default) to remap <strong>all</strong> data providers in the document to the target universe, regardless of their current source.</p>
+
+      <h3>How source identification works</h3>
+      <p>The Raylight API does not always return a numeric <code>dataSourceId</code> in the data provider list. To identify each provider&rsquo;s current universe reliably, the runners read the individual data-provider detail endpoint and extract the <code>dataSourceCuid</code> field, which is always present. This CUID is then compared against the configured <code>sourceuniverse</code> filter (if any).</p>
+      <p>When <code>sourceuniverse</code> is a numeric SI_ID, the runners resolve it to a CUID once via a CMS query, then compare CUIDs for every data provider. When it is already a CUID, no CMS query is needed.</p>
+      <p>The BI user therefore needs:</p>
+      <ul>
+        <li><strong>Read access</strong> to each data provider&rsquo;s universe (so the detail endpoint returns <code>dataSourceCuid</code>)</li>
+        <li><strong>CMS query rights</strong> if <code>sourceuniverse</code> is given as a numeric SI_ID (to resolve SI_ID &rarr; CUID)</li>
+      </ul>
+      <p>Successful CUID lookups are cached per run. The <code>[SOURCE]</code> output line shows the resolved source CUID and the configured target SI_ID for each data provider. An unresolved source is reported as <code>SOURCE_RESOLUTION_FAILED</code>.</p>
+      <p>The Java runner also accepts <code>--sourceuniverse</code> and <code>--targetuniverse</code> overrides:</p>
+      <pre><code>Run-ChangeSource-JavaNoJar.bat --sourceuniverse 19908 --targetuniverse 19912 --docIds 20043,20041 --test</code></pre>
     </section>
 
     <section>
@@ -204,6 +311,11 @@ cd businessobjects-suite-howto-and-samples\web-intelligence\tools\Automation\Cha
           <tr><td>Not authorized (403)</td><td>The user must have rights to open the document and use the target universe.</td></tr>
           <tr><td>Wrong universe in mapping</td><td>Stop before change mode. Verify <code>targetuniverse</code> SI_ID in the CMC.</td></tr>
           <tr><td>No documents processed</td><td>Check that <code>docIds</code> is set in the config or passed with <code>-DocIds</code>.</td></tr>
+          <tr><td>Mixed-universe document remapped incorrectly</td><td>Set <code>sourceuniverse</code> to the SI_ID or CUID of the specific source you want to remap &mdash; see <em>Filtering by source universe</em>.</td></tr>
+          <tr><td><code>[SKIP]</code> all data providers</td><td>The <code>sourceuniverse</code> filter does not match any DP&rsquo;s current universe. Verify the value in the CMC or use the <code>08 - Lookup Universe</code> Bruno request.</td></tr>
+          <tr><td><code>SOURCE_RESOLUTION_FAILED</code></td><td>The runner could not read the data provider details or execute the CMS query. Check that the BI user has read access to the universe and CMS query rights.</td></tr>
+          <tr><td><code>not-Ok</code> objects in mapping detail</td><td>The source object could not be matched in the target universe. Check the <code>targetuniverse</code> SI_ID and consider <code>strategyMode: custom</code>.</td></tr>
+          <tr><td>Non-ASCII names show <code>?</code> or garbled characters</td><td>The console code page may not be UTF-8. The script sets UTF-8 automatically; if the issue persists run <code>chcp 65001</code> manually before launching.</td></tr>
         </tbody>
       </table>
     </section>
@@ -220,6 +332,7 @@ cd businessobjects-suite-howto-and-samples\web-intelligence\tools\Automation\Cha
           <li>Open the <code>bruno/</code> folder as a collection.</li>
           <li>Select the <strong>my-env</strong> environment.</li>
           <li>Run <strong>00 - Bulk Change Source (All-in-One)</strong> for a full run, or use requests <code>01</code>&ndash;<code>07</code> individually for debugging.</li>
+          <li><strong>08 - Lookup Universe (CMS Query)</strong> is a standalone helper: after logging in (<code>01</code>), run it to search universes by name and get both SI_ID and CUID for each match. Use the results to fill in <code>targetuniverse</code> and <code>sourceuniverse</code> in your environment config.</li>
         </ol>
       </details>
 
@@ -230,6 +343,8 @@ cd businessobjects-suite-howto-and-samples\web-intelligence\tools\Automation\Cha
 Run-ChangeSource-JavaNoJar.bat --test                         # dry run
 Run-ChangeSource-JavaNoJar.bat                                # apply
 Run-ChangeSource-JavaNoJar.bat --docIds 5418,5403 --test      # override docIds</code></pre>
+        <p>To filter by source universe and override the target:</p>
+        <pre><code>Run-ChangeSource-JavaNoJar.bat --sourceuniverse 19908 --targetuniverse 19912 --docIds 20043,20041 --test</code></pre>
         <p>If <code>javac</code> is missing: install a JDK (e.g. Eclipse Temurin 17 or 21), set <code>JAVA_HOME</code> to the JDK folder, add <code>%JAVA_HOME%\bin</code> to PATH, then open a new terminal.</p>
       </details>
     </section>

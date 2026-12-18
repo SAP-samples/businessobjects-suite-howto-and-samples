@@ -16,6 +16,9 @@ headers {
 }
 
 script:post-response {
+  console.log(`[HTTP] POST ${bru.getEnvVar("baseUrl")}/biprws/logoff`);
+  console.log(`  <<< status: ${res.getStatus()}`);
+  try { console.log(`  <<< response: ${JSON.stringify(res.getBody())}`); } catch(_) {}
   if (res.getStatus() === 200) {
     bru.setEnvVar("logonToken", "");
     console.log("Logged off and token cleared.");

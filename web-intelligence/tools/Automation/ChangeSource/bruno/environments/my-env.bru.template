@@ -6,7 +6,12 @@ vars {
   user:
   password:
   auth: secEnterprise
-  targetuniverse: <SI_ID of TARGET UNIVERSE>
+  targetuniverse: <SI_ID of TARGET universe — required, numeric, e.g. 5406>
+  sourceuniverse:
+  // Optional filter: only change DPs whose current source matches this value.
+  // Accepts an SI_ID (numeric, e.g. 19908) or a CUID string (e.g. AZPxBfKNAldNiU6evXxJB7E).
+  // Both are available in the CMC (universe properties) or via the CMS query
+  // helper request in this collection. Leave blank to change ALL data providers.
   runnerAction: <change to perform, or test for a dry run>
   strategyMode: <default or custom>
   docIds: <Comma-separated document ids, e.g. 1234,4567,8910>

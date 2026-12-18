@@ -1,0 +1,75 @@
+meta {
+  name: 08 - Lookup Universe (CMS Query)
+  type: http
+  seq: 10
+}
+
+post {
+  url: {{baseUrl}}/biprws/v1/cmsquery?page=1&pagesize=50
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+  Accept: application/json
+  X-SAP-LogonToken: {{logonToken}}
+}
+
+body:json {
+  {
+    "query": "SELECT SI_ID, SI_CUID, SI_NAME, SI_KIND FROM CI_APPOBJECTS WHERE SI_KIND IN ('Universe', 'DSL.Universe') AND SI_NAME LIKE '%{{universeSearchName}}%'"
+  }
+}
+
+vars:pre-request {
+  universeSearchName: RefBeach
+}
+
+script:pre-request {
+  // If you already know the SI_ID, replace the query body with:
+  //   SELECT SI_ID, SI_CUID, SI_NAME, SI_KIND FROM CI_APPOBJECTS WHERE SI_ID=19908
+  // to retrieve the CUID for that universe.
+  console.log(`[PRE-REQ] CMS query URL: ${req.getUrl()}`);
+}
+
+script:post-response {
+  console.log(`[HTTP] POST ${req.getUrl()}`);
+  console.log(`  <<< status: ${res.getStatus()}`);
+  try { console.log(`  <<< response: ${JSON.stringify(res.getBody())}`); } catch(_) {}
+  if (res.getStatus() === 200 && res.getBody()) {
+    const entries = res.getBody().entries || [];
+    console.log(`\n  === UNIVERSE LOOKUP RESULTS (${entries.length}) ===`);
+    for (const e of entries) {
+      if (e && e.SI_ID) {
+        console.log(`    SI_ID=${e.SI_ID}  SI_CUID=${e.SI_CUID || "?"}  SI_KIND=${e.SI_KIND || "?"}  SI_NAME=${e.SI_NAME || "?"}`);
+      }
+    }
+    console.log(`  ===`);
+    console.log(`\n  Use SI_ID for targetuniverse. Use SI_ID or SI_CUID for sourceuniverse.`);
+  }
+}
+
+docs {
+  Helper request to look up universe SI_ID and CUID via CMS query.
+
+  Use this to find the correct IDs to put in your my-env.bru:
+    - targetuniverse = SI_ID (numeric, required by the Raylight API)
+    - sourceuniverse = SI_ID or SI_CUID (for filtering)
+
+  The default query searches universes by name. Edit the body to search by
+  SI_ID instead:
+    SELECT SI_ID, SI_CUID, SI_NAME, SI_KIND FROM CI_APPOBJECTS WHERE SI_ID=19908
+
+  Requires: run 01 - Logon first (needs logonToken).
+
+  NOTE: The first CMS query call may need a CSRF token. If you get a 403,
+  first run a GET on /biprws/v1/cmsquery with header X-CSRF-Token: fetch,
+  then retry.
+}
+
+tests {
+  test("CMS query succeeded", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+}
